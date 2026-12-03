@@ -1,0 +1,5 @@
+# M5Stack PaperS3: 16 MB flash
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# SD card FAT: pgc_history.cfg needs long file names.
+CONFIG_FATFS_LFN_HEAP=y

@@ -1,0 +1,39 @@
+# Build outputs
+**/build/
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+**/dependencies.lock
+
+# Compiled objects and binaries
+*.o
+*.a
+*.elf
+*.map
+*.exe
+sdl/paper-sdl
+sdl/SDL2.dll
+
+# Local snapshots and runtime state
+snapshot.bmp
+snap_*.bmp
+fbdump.bin
+pgc_history.cfg
+
+# Python cache
+__pycache__/
+*.pyc
+
+# IDE / language servers
+.vscode/
+.idea/
+.clangd/
+.ccls-cache/
+compile_commands.json
+
+# OS and temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

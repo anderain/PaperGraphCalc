@@ -1,0 +1,219 @@
+/*
+ * sprite_1bpp — convert 24bpp BMP images to packed 1bpp C arrays.
+ *
+ * Usage:
+ *   sprite_1bpp <out.c> <out.h> <bmp> <NAME> [<bmp> <NAME> ...]
+ *
+ * Each BMP becomes one `sprite_t` in the generated header/source.  The
+ * bitmap is thresholded to 1bpp (luminance < 128 = ink), packed MSB-first
+ * with byte-aligned rows, and flipped from BMP bottom-up order to
+ * top-down screen order.
+ *
+ * Build/run (host tool, not part of the firmware):
+ *   gcc -O2 tool/sprite_1bpp.c -o sprite_1bpp
+ *   ./sprite_1bpp app/sprites.c app/sprites.h \
+ *       app/assets/main.bmp SPR_MENU_MAIN \
+ *       app/assets/2d.bmp   SPR_MENU_2D \
+ *       app/assets/3d.bmp   SPR_MENU_3D \
+ *       app/assets/win.bmp  SPR_MENU_WIN
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define INK_THRESHOLD 128
+
+typedef struct {
+    int      w, h;
+    uint8_t *bits;   /* packed, row stride = (w + 7) / 8 */
+} image_t;
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint16_t rd16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+static uint8_t *read_file(const char *path, long *size)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n <= 0) {
+        fclose(f);
+        return NULL;
+    }
+    uint8_t *buf = (uint8_t *)malloc((size_t)n);
+    if (buf == NULL) {
+        fclose(f);
+        return NULL;
+    }
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    *size = n;
+    return buf;
+}
+
+/* Load a 24bpp uncompressed BMP and threshold it into a packed image. */
+static bool load_bmp(const char *path, image_t *img)
+{
+    long size = 0;
+    uint8_t *raw = read_file(path, &size);
+    if (raw == NULL) {
+        fprintf(stderr, "%s: cannot read file\n", path);
+        return false;
+    }
+
+    if (size < 54 || raw[0] != 'B' || raw[1] != 'M') {
+        fprintf(stderr, "%s: not a BMP file\n", path);
+        free(raw);
+        return false;
+    }
+    const uint32_t data_off = rd32(raw + 10);
+    const uint32_t hdr_size = rd32(raw + 14);
+    const int32_t  w        = (int32_t)rd32(raw + 18);
+    const int32_t  h        = (int32_t)rd32(raw + 22);
+    const uint16_t bpp      = rd16(raw + 28);
+    const uint32_t compress = rd32(raw + 30);
+
+    if (hdr_size < 40 || w <= 0 || h <= 0) {
+        fprintf(stderr, "%s: unsupported BMP header\n", path);
+        free(raw);
+        return false;
+    }
+    if (bpp != 24 || compress != 0) {
+        fprintf(stderr, "%s: only 24bpp uncompressed BMP is supported "
+                        "(got %ubpp, compression %u)\n", path, bpp, compress);
+        free(raw);
+        return false;
+    }
+
+    const uint32_t stride = ((uint32_t)w * 3u + 3u) & ~3u;
+    if ((long)data_off + (long)stride * h > size) {
+        fprintf(stderr, "%s: truncated pixel data\n", path);
+        free(raw);
+        return false;
+    }
+
+    const int row_bytes = (w + 7) / 8;
+    img->w = w;
+    img->h = h;
+    img->bits = (uint8_t *)calloc((size_t)row_bytes * (size_t)h, 1);
+    if (img->bits == NULL) {
+        fprintf(stderr, "%s: out of memory\n", path);
+        free(raw);
+        return false;
+    }
+
+    for (int y = 0; y < h; y++) {
+        /* BMP rows are bottom-up. */
+        const uint8_t *src = raw + data_off + (size_t)(h - 1 - y) * stride;
+        uint8_t *dst = img->bits + (size_t)y * row_bytes;
+        for (int x = 0; x < w; x++) {
+            const uint8_t b = src[x * 3 + 0];
+            const uint8_t g = src[x * 3 + 1];
+            const uint8_t r = src[x * 3 + 2];
+            const int lum = (r * 77 + g * 150 + b * 29) >> 8;
+            if (lum < INK_THRESHOLD) {
+                dst[x >> 3] |= (uint8_t)(0x80u >> (x & 7));
+            }
+        }
+    }
+
+    free(raw);
+    return true;
+}
+
+static void lower_name(const char *name, char *out, size_t outsz)
+{
+    size_t i = 0;
+    for (; name[i] != '\0' && i + 1 < outsz; i++) {
+        char c = name[i];
+        out[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    out[i] = '\0';
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 5 || (argc - 3) % 2 != 0) {
+        fprintf(stderr,
+                "usage: %s <out.c> <out.h> <bmp> <NAME> [<bmp> <NAME> ...]\n",
+                argv[0]);
+        return 2;
+    }
+
+    const int count = (argc - 3) / 2;
+
+    FILE *fc = fopen(argv[1], "wb");
+    FILE *fh = fopen(argv[2], "wb");
+    if (fc == NULL || fh == NULL) {
+        fprintf(stderr, "cannot create output files\n");
+        if (fc) fclose(fc);
+        if (fh) fclose(fh);
+        return 1;
+    }
+
+    fprintf(fh, "/* AUTO-GENERATED by tool/sprite_1bpp - do not edit. */\n");
+    fprintf(fh, "#pragma once\n\n#include <stdint.h>\n\n");
+    fprintf(fh, "typedef struct {\n"
+                "    int w, h;\n"
+                "    const uint8_t *data;   /* 1bpp, MSB first, stride (w+7)/8 */\n"
+                "} sprite_t;\n\n");
+
+    fprintf(fc, "/* AUTO-GENERATED by tool/sprite_1bpp - do not edit. */\n");
+    fprintf(fc, "#include \"sprites.h\"\n\n");
+
+    for (int i = 0; i < count; i++) {
+        const char *bmp  = argv[3 + i * 2];
+        const char *name = argv[4 + i * 2];
+
+        image_t img;
+        if (!load_bmp(bmp, &img)) {
+            fclose(fc);
+            fclose(fh);
+            return 1;
+        }
+
+        char low[64];
+        lower_name(name, low, sizeof(low));
+        const int row_bytes = (img.w + 7) / 8;
+
+        fprintf(fc, "static const uint8_t s_%s_data[] = {\n", low);
+        for (int y = 0; y < img.h; y++) {
+            fprintf(fc, "    ");
+            for (int b = 0; b < row_bytes; b++) {
+                fprintf(fc, "0x%02X,", img.bits[y * row_bytes + b]);
+            }
+            fprintf(fc, "\n");
+        }
+        fprintf(fc, "};\n\n");
+        fprintf(fc, "const sprite_t %s = { %d, %d, s_%s_data };\n\n",
+                name, img.w, img.h, low);
+        fprintf(fh, "extern const sprite_t %s;\n", name);
+
+        printf("%-16s %3dx%-3d %3d bytes\n", name, img.w, img.h,
+               row_bytes * img.h);
+        free(img.bits);
+    }
+
+    fclose(fc);
+    fclose(fh);
+    return 0;
+}
