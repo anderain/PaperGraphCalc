@@ -9,6 +9,11 @@ e-paper display), ported from my own
 [Plotter-Z](https://github.com/anderain/Plotter-Z). The shared application
 layer also runs on an SDL2 desktop simulator.
 
+## Links
+
+- [Get the firmware](https://burner.m5stack.com/8WU63J)
+- [Project website](https://papergraphcalc.siberian.moe/)
+
 <p align="center">
   <img src="assets/poster.webp" alt="PaperGraphCalc poster" width="800">
 </p>
