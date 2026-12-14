@@ -11,7 +11,7 @@ layer also runs on an SDL2 desktop simulator.
 
 ## Links
 
-- [Get the firmware](https://burner.m5stack.com/8WU63J)
+- Get the firmware: [Release](https://github.com/anderain/PaperGraphCalc/releases) | [M5Burner](https://burner.m5stack.com/8WU63J)
 - [Project website](https://papergraphcalc.siberian.moe/)
 
 <p align="center">
