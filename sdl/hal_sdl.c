@@ -19,6 +19,7 @@
  *   → renders 3 frames, saves "snapshot.bmp", exits.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -328,13 +329,25 @@ void hal_sysinfo(hal_sysinfo_t *out)
 
 /* Persistent storage on the host.
  *
- * PAPER_HISTORY controls the backend:
+ * History file backend (PAPER_HISTORY):
  *   unset          -> pgc_history.cfg (interactive runs)
  *   none           -> disabled; reads miss, writes pretend to succeed
  *   fail           -> reads miss, writes fail
  *   <path>         -> use that file
- * Headless snapshot runs (PAPER_SNAP_FRAMES set) default to disabled so
- * checked-in regression expectations never depend on a local history file. */
+ * Headless snapshot runs (PAPER_SNAP_FRAMES set) default history to
+ * disabled so checked-in regression expectations never depend on a local
+ * history file.
+ *
+ * Other files (program sources) use PAPER_SD_DIR as the SD-card root when
+ * set; otherwise the current directory for interactive runs.  Headless
+ * snapshots without PAPER_SD_DIR report no card, keeping them deterministic. */
+#define HISTORY_FILE_NAME "pgc_history.cfg"
+
+static bool is_history_name(const char *name)
+{
+    return name != NULL && strcmp(name, HISTORY_FILE_NAME) == 0;
+}
+
 static bool storage_disabled(void)
 {
     const char *p = getenv("PAPER_HISTORY");
@@ -360,29 +373,63 @@ static const char *storage_path(void)
         strcmp(p, "none") != 0 && strcmp(p, "fail") != 0) {
         return p;
     }
-    return "pgc_history.cfg";
+    return HISTORY_FILE_NAME;
 }
 
-hal_storage_result_t hal_storage_read(const char *name, char *buf,
-                                      size_t cap, size_t *out_len)
+static const char *sd_root(void)
 {
-    const char *path;
-    FILE *f;
+    const char *dir = getenv("PAPER_SD_DIR");
+
+    return (dir != NULL && dir[0] != '\0') ? dir : ".";
+}
+
+static bool sd_disabled(void)
+{
+    const char *dir = getenv("PAPER_SD_DIR");
+
+    if (dir != NULL && dir[0] != '\0') {
+        return false;
+    }
+    return getenv("PAPER_SNAP_FRAMES") != NULL;
+}
+
+static bool sd_path(const char *name, char *out, size_t cap)
+{
+    const int n = snprintf(out, cap, "%s/%s", sd_root(), name);
+
+    return n > 0 && (size_t)n < cap;
+}
+
+static bool name_has_ext_ci(const char *name, const char *ext)
+{
+    const size_t n = strlen(name);
+    const size_t e = strlen(ext);
+
+    if (e == 0 || n < e) {
+        return false;
+    }
+    for (size_t i = 0; i < e; i++) {
+        char a = name[n - e + i];
+        char b = ext[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static hal_storage_result_t read_host_file(const char *path, char *buf,
+                                           size_t cap, size_t *out_len)
+{
+    FILE *f = fopen(path, "rb");
     long size;
     size_t rd;
 
-    (void)name;
-    if (storage_disabled() || storage_always_fails()) {
-        return HAL_STORAGE_NOT_FOUND;
-    }
-    if (buf == NULL || cap == 0) {
-        return HAL_STORAGE_IO_ERROR;
-    }
-
-    path = storage_path();
-    f = fopen(path, "rb");
     if (f == NULL) {
-        return HAL_STORAGE_NOT_FOUND;
+        return (errno == ENOENT) ? HAL_STORAGE_NOT_FOUND
+                                 : HAL_STORAGE_IO_ERROR;
     }
     if (fseek(f, 0, SEEK_END) != 0) {
         fclose(f);
@@ -410,26 +457,56 @@ hal_storage_result_t hal_storage_read(const char *name, char *buf,
     return HAL_STORAGE_OK;
 }
 
+hal_storage_result_t hal_storage_read(const char *name, char *buf,
+                                      size_t cap, size_t *out_len)
+{
+    char path[512];
+
+    if (name == NULL || buf == NULL || cap == 0) {
+        return HAL_STORAGE_IO_ERROR;
+    }
+    if (is_history_name(name)) {
+        if (storage_disabled() || storage_always_fails()) {
+            return HAL_STORAGE_NOT_FOUND;
+        }
+        return read_host_file(storage_path(), buf, cap, out_len);
+    }
+    if (sd_disabled()) {
+        return HAL_STORAGE_NO_MEDIA;
+    }
+    if (!sd_path(name, path, sizeof(path))) {
+        return HAL_STORAGE_IO_ERROR;
+    }
+    return read_host_file(path, buf, cap, out_len);
+}
+
 hal_storage_result_t hal_storage_write(const char *name, const char *buf,
                                        size_t len)
 {
-    const char *path;
+    char path[512];
     FILE *f;
     size_t wr;
 
-    (void)name;
-    if (storage_disabled()) {
-        return HAL_STORAGE_OK;
-    }
-    if (storage_always_fails()) {
+    if (name == NULL || buf == NULL) {
         return HAL_STORAGE_IO_ERROR;
     }
-    if (buf == NULL) {
-        return HAL_STORAGE_IO_ERROR;
+    if (is_history_name(name)) {
+        if (storage_disabled()) {
+            return HAL_STORAGE_OK;
+        }
+        if (storage_always_fails()) {
+            return HAL_STORAGE_IO_ERROR;
+        }
+        f = fopen(storage_path(), "wb");
+    } else {
+        if (sd_disabled()) {
+            return HAL_STORAGE_NO_MEDIA;
+        }
+        if (!sd_path(name, path, sizeof(path))) {
+            return HAL_STORAGE_IO_ERROR;
+        }
+        f = fopen(path, "wb");
     }
-
-    path = storage_path();
-    f = fopen(path, "wb");
     if (f == NULL) {
         return HAL_STORAGE_IO_ERROR;
     }
@@ -442,20 +519,74 @@ hal_storage_result_t hal_storage_write(const char *name, const char *buf,
 
 hal_storage_result_t hal_storage_remove(const char *name)
 {
-    const char *path;
+    char path[512];
+    const char *target;
 
-    (void)name;
-    if (storage_disabled()) {
-        return HAL_STORAGE_NOT_FOUND;
-    }
-    if (storage_always_fails()) {
+    if (name == NULL) {
         return HAL_STORAGE_IO_ERROR;
     }
-
-    path = storage_path();
-    if (remove(path) != 0) {
+    if (is_history_name(name)) {
+        if (storage_disabled()) {
+            return HAL_STORAGE_NOT_FOUND;
+        }
+        if (storage_always_fails()) {
+            return HAL_STORAGE_IO_ERROR;
+        }
+        target = storage_path();
+    } else {
+        if (sd_disabled()) {
+            return HAL_STORAGE_NO_MEDIA;
+        }
+        if (!sd_path(name, path, sizeof(path))) {
+            return HAL_STORAGE_IO_ERROR;
+        }
+        target = path;
+    }
+    if (remove(target) != 0) {
         return (errno == ENOENT) ? HAL_STORAGE_NOT_FOUND
                                  : HAL_STORAGE_IO_ERROR;
+    }
+    return HAL_STORAGE_OK;
+}
+
+hal_storage_result_t hal_storage_list(const char *ext,
+                                      char names[][HAL_STORAGE_NAME_MAX],
+                                      int max, int *out_count)
+{
+    DIR *dir;
+    struct dirent *de;
+    int count = 0;
+
+    if (out_count != NULL) {
+        *out_count = 0;
+    }
+    if (ext == NULL || names == NULL || max <= 0) {
+        return HAL_STORAGE_IO_ERROR;
+    }
+    if (sd_disabled()) {
+        return HAL_STORAGE_NO_MEDIA;
+    }
+    dir = opendir(sd_root());
+    if (dir == NULL) {
+        return HAL_STORAGE_IO_ERROR;
+    }
+    while (count < max && (de = readdir(dir)) != NULL) {
+        const char *name = de->d_name;
+        if (name[0] == '.') {
+            continue;
+        }
+        if (!name_has_ext_ci(name, ext)) {
+            continue;
+        }
+        if (strlen(name) >= HAL_STORAGE_NAME_MAX) {
+            continue;
+        }
+        strcpy(names[count], name);
+        count++;
+    }
+    closedir(dir);
+    if (out_count != NULL) {
+        *out_count = count;
     }
     return HAL_STORAGE_OK;
 }

@@ -31,6 +31,10 @@ layer also runs on an SDL2 desktop simulator.
 - **Implicit** — Implicit function plotting with interval arithmetic on a
   160×160 canvas.
 - **Window** — Editor for the sampling ranges and grid counts of X/Y/Z/U/V.
+- **Program** — Interpreter-Z editor and runner. Open, create and save `.iz`
+  programs on the SD card, edit them on-screen, and run them on a 160×160
+  canvas with `Run/Stop`. Sample scripts are in `iz_samples/`; see the
+  [Interpreter-Z guide](app/plotter/interpreter-z-guide.md) for the language.
 - **Menu / Info / Settings** — App launcher, device and battery information,
   history clearing, saved-state deletion, and power-off.
 
@@ -67,7 +71,8 @@ inward to whole numbers and report `Series timeout` if the range is too large;
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
+and [LICENSES/](LICENSES/) for third-party components and additional license texts.
 
 ## Acknowledgements
 

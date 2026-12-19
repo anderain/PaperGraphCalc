@@ -40,13 +40,15 @@ typedef struct {
 /* Key identity, for pressed-state feedback rendering. */
 #define KB_ID_NONE       (-1)
 
-#define KB_PAGES         4
+#define KB_PAGES         5
 
 /* Keyboard context: the calculus shortcuts (int/dif/sum/prd) are only
- * exposed in the Main calculator dialog. */
+ * exposed in the Main calculator dialog; PROGRAM provides the Interpreter-Z
+ * editing pages (ABC / 123 / KW / FN / SYM). */
 typedef enum {
     KB_CTX_GENERAL = 0,
-    KB_CTX_CALC
+    KB_CTX_CALC,
+    KB_CTX_PROGRAM
 } kb_context_t;
 
 void kb_set_context(kb_context_t ctx);

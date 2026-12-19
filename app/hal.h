@@ -55,7 +55,8 @@ bool hal_quit(void);
  * SDL: value of the PAPER_SCREEN environment variable ("menu" / "main" /
  * "window" / "g2d" / "g2dview" / "implicit" / "implicitplot" /
  * "impsamples" / "portal" / "param" / "samples" / "graph3d" /
- * "graphparm" / "dialog" / "off" / "info" / "settings");
+ * "graphparm" / "dialog" / "off" / "info" / "settings" /
+ * "program" / "programfiles" / "programsave" / "programrun");
  * firmware: always NULL (normal menu boot). */
 const char *hal_boot_screen(void);
 
@@ -99,6 +100,14 @@ hal_storage_result_t hal_storage_read(const char *name, char *buf,
 hal_storage_result_t hal_storage_write(const char *name, const char *buf,
                                        size_t len);
 hal_storage_result_t hal_storage_remove(const char *name);
+
+/* List regular files in the storage root whose names end with `ext`
+ * (case-insensitive, e.g. ".iz").  Basenames are copied into names[]; the
+ * list is bounded by `max`.  `out_count` receives the number of entries. */
+#define HAL_STORAGE_NAME_MAX 64
+hal_storage_result_t hal_storage_list(const char *ext,
+                                      char names[][HAL_STORAGE_NAME_MAX],
+                                      int max, int *out_count);
 
 /* Force a full-panel refresh (e-ink ghosting clear).  May take a few
  * hundred milliseconds; the app redraws the screen afterwards. */

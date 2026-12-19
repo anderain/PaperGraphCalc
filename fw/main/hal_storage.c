@@ -11,6 +11,7 @@
  * user inserts a card.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -207,6 +208,73 @@ hal_storage_result_t hal_storage_remove(const char *name)
     if (remove(path) != 0) {
         return (errno == ENOENT) ? HAL_STORAGE_NOT_FOUND
                                  : HAL_STORAGE_IO_ERROR;
+    }
+    return HAL_STORAGE_OK;
+}
+
+static bool name_has_ext_ci(const char *name, const char *ext)
+{
+    const size_t n = strlen(name);
+    const size_t e = strlen(ext);
+
+    if (e == 0 || n < e) {
+        return false;
+    }
+    for (size_t i = 0; i < e; i++) {
+        char a = name[n - e + i];
+        char b = ext[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) {
+            return false;
+        }
+    }
+    return true;
+}
+
+hal_storage_result_t hal_storage_list(const char *ext,
+                                      char names[][HAL_STORAGE_NAME_MAX],
+                                      int max, int *out_count)
+{
+    DIR *dir;
+    struct dirent *de;
+    int count = 0;
+
+    if (out_count != NULL) {
+        *out_count = 0;
+    }
+    if (ext == NULL || names == NULL || max <= 0) {
+        return HAL_STORAGE_IO_ERROR;
+    }
+    if (!storage_mount()) {
+        return HAL_STORAGE_NO_MEDIA;
+    }
+
+    dir = opendir(SD_MOUNT_POINT);
+    if (dir == NULL) {
+        return HAL_STORAGE_IO_ERROR;
+    }
+    while (count < max && (de = readdir(dir)) != NULL) {
+        const char *name = de->d_name;
+        if (name[0] == '.') {
+            continue;
+        }
+        if (de->d_type != DT_UNKNOWN && de->d_type != DT_REG) {
+            continue;
+        }
+        if (!name_has_ext_ci(name, ext)) {
+            continue;
+        }
+        if (strlen(name) >= HAL_STORAGE_NAME_MAX) {
+            continue;
+        }
+        strcpy(names[count], name);
+        count++;
+    }
+    closedir(dir);
+
+    if (out_count != NULL) {
+        *out_count = count;
     }
     return HAL_STORAGE_OK;
 }

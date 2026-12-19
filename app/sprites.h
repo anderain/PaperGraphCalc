@@ -14,6 +14,7 @@ extern const sprite_t SPR_MENU_3D;
 extern const sprite_t SPR_MENU_IMPLICIT;
 extern const sprite_t SPR_MENU_WIN;
 extern const sprite_t SPR_MENU_INFO;
+extern const sprite_t SPR_MENU_PROGRAM;
 extern const sprite_t SPR_MENU_SETTING;
 extern const sprite_t SPR_SET_CLEAR;
 extern const sprite_t SPR_SET_DELETE;

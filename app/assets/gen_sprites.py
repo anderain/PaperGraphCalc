@@ -32,6 +32,7 @@ IMAGES = [
     ("SPR_MENU_IMPLICIT", "imp.bmp"),
     ("SPR_MENU_WIN",      "win.bmp"),
     ("SPR_MENU_INFO",     "info.bmp"),
+    ("SPR_MENU_PROGRAM",  "program.bmp"),
     ("SPR_MENU_SETTING",  "setting.bmp"),
     ("SPR_SET_CLEAR",     "recycle-bin.bmp"),
     ("SPR_SET_DELETE",    "card.bmp"),

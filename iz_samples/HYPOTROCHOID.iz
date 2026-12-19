@@ -1,0 +1,16 @@
+# HYPOTROCHOID SPIROGRAPH
+clr
+dim r = 57.6, rr = 22.4, d = 35.2
+dim t = 0, dt = 0.05, twopi10 = 62.83
+dim x = 0, y = 0, ox = 0, oy = 0, first = 1, k = (r - rr) / rr
+for t = 0 to twopi10 step dt
+  x = 80 + (r - rr) * cos(t) + d * cos(k * t)
+  y = 80 + (r - rr) * sin(t) - d * sin(k * t)
+  if first = 0
+    line ox, oy, x, y, 1
+  else
+    first = 0
+  endif
+  ox = x
+  oy = y
+next t

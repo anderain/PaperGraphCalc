@@ -9,11 +9,15 @@ managed_components/
 # Compiled objects and binaries
 *.o
 *.a
+*.bin
 *.elf
 *.map
 *.exe
 sdl/paper-sdl
 sdl/SDL2.dll
+
+# Release packaging output
+release/
 
 # Local snapshots and runtime state
 snapshot.bmp

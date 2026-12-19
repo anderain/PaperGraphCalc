@@ -13,6 +13,8 @@
 #define KB_TAB_Y       (KB_AREA_Y + 2 * KB_KEY_H + 2 * KB_ROW_GAP) /* 181..200 */
 #define KB_PAGE_Y      (KB_TAB_Y + KB_KEY_H + 2)     /* 203: 2px gap to keys */
 #define KB_PAGE_H      (HAL_H - KB_PAGE_Y)           /* 117 */
+/* Program editor keeps the 16 px bottom menu visible (y 304..319). */
+#define KB_PROG_PAGE_H 101                           /* 203..303 */
 
 /* Fixed-key boxes (x0..x1 inclusive). */
 #define KB_SPC_X0       2
@@ -73,6 +75,7 @@ typedef struct {
     const char *label;
     int         type;
     const char *text;
+    bool        mini;           /* draw label with Tom Thumb 4x6 font */
 } kb_key_def_t;
 
 typedef struct {
@@ -81,7 +84,9 @@ typedef struct {
     const kb_key_def_t *keys;   /* row-major, one entry per cell */
 } kb_page_def_t;
 
-#define K(lbl, ev, txt) { lbl, ev, txt }
+#define K(lbl, ev, txt) { lbl, ev, txt, false }
+#define KM(lbl, txt)    { lbl, KB_EV_TEXT, txt, true }
+#define KEMPTY          { "", KB_EV_NONE, NULL, false }
 #define KTXT(txt)       K(txt, KB_EV_TEXT, txt)
 
 /* Page 0: math / digits / constant. */
@@ -144,18 +149,140 @@ static const kb_page_def_t s_pages[] = {
     { 6, 5, s_alpha_keys },
 };
 
+/* ── Program keyboard pages ──────────────────────────────────────────────
+ * Interpreter-Z source is lowercase ASCII with line-oriented keywords. */
+static const kb_key_def_t s_prog_abc_keys[] = {
+    K("A", KB_EV_TEXT, "a"), K("B", KB_EV_TEXT, "b"),
+    K("C", KB_EV_TEXT, "c"), K("D", KB_EV_TEXT, "d"),
+    K("E", KB_EV_TEXT, "e"), K("F", KB_EV_TEXT, "f"),
+    K("G", KB_EV_TEXT, "g"), K("H", KB_EV_TEXT, "h"),
+    K("I", KB_EV_TEXT, "i"), K("J", KB_EV_TEXT, "j"),
+    K("K", KB_EV_TEXT, "k"), K("L", KB_EV_TEXT, "l"),
+    K("M", KB_EV_TEXT, "m"), K("N", KB_EV_TEXT, "n"),
+    K("O", KB_EV_TEXT, "o"), K("P", KB_EV_TEXT, "p"),
+    K("Q", KB_EV_TEXT, "q"), K("R", KB_EV_TEXT, "r"),
+    K("S", KB_EV_TEXT, "s"), K("T", KB_EV_TEXT, "t"),
+    K("U", KB_EV_TEXT, "u"), K("V", KB_EV_TEXT, "v"),
+    K("W", KB_EV_TEXT, "w"), K("X", KB_EV_TEXT, "x"),
+    K("Y", KB_EV_TEXT, "y"), K("Z", KB_EV_TEXT, "z"),
+    K("_", KB_EV_TEXT, "_"), K("=", KB_EV_TEXT, "="),
+    K("(", KB_EV_TEXT, "("), K(")", KB_EV_TEXT, ")"),
+};
+
+static const kb_key_def_t s_prog_num_keys[] = {
+    KTXT("7"), KTXT("8"), KTXT("9"), KTXT("/"), KTXT("^"),
+    KTXT("4"), KTXT("5"), KTXT("6"), KTXT("*"), KTXT("%"),
+    KTXT("1"), KTXT("2"), KTXT("3"), KTXT("-"), KTXT("!"),
+    KTXT("0"), KTXT("."), KTXT(","), KTXT("+"), KTXT("\\"),
+    KTXT("("), KTXT(")"), KTXT("<"), KTXT(">"), KTXT("="),
+};
+
+static const kb_key_def_t s_prog_kw_keys[] = {
+    KM("dim", "dim "),       KM("for", "for "),
+    KM("to", "to "),         KM("step", "step "),
+    KM("next", "next "),
+    KM("if", "if "),         KM("elseif", "elseif "),
+    KM("else", "else"),      KM("endif", "endif"),
+    KM("while", "while "),
+    KM("endwhile", "endwhile"), { "", KB_EV_CONT, NULL, true },
+    KM("sub", "sub "),       KM("endsub", "endsub"),
+    KM("gosub", "gosub "),
+    KM("return", "return"),  KM("break", "break"),
+    KM("stop", "stop"),      KM("array", "array "),
+    KM("set", "set "),
+    KM("get", "get "),       KM("point", "point "),
+    KM("line", "line "),     KM("clr", "clr"),
+    KM("#", "# "),
+};
+
+static const kb_key_def_t s_prog_fn_keys[] = {
+    K("sin",   KB_EV_TEXT, "sin("),   K("cos",   KB_EV_TEXT, "cos("),
+    K("tan",   KB_EV_TEXT, "tan("),   K("asin",  KB_EV_TEXT, "asin("),
+    K("acos",  KB_EV_TEXT, "acos("),  K("atan",  KB_EV_TEXT, "atan("),
+    K("sinh",  KB_EV_TEXT, "sinh("),  K("cosh",  KB_EV_TEXT, "cosh("),
+    K("tanh",  KB_EV_TEXT, "tanh("),  K("asinh", KB_EV_TEXT, "asinh("),
+    K("acosh", KB_EV_TEXT, "acosh("), K("atanh", KB_EV_TEXT, "atanh("),
+    K("sqr",   KB_EV_TEXT, "sqr("),   K("exp",   KB_EV_TEXT, "exp("),
+    K("abs",   KB_EV_TEXT, "abs("),   K("log",   KB_EV_TEXT, "log("),
+    K("ln",    KB_EV_TEXT, "ln("),    K("int",   KB_EV_TEXT, "int("),
+    K("dif",   KB_EV_TEXT, "dif("),   K("sum",   KB_EV_TEXT, "sum("),
+    K("prd",   KB_EV_TEXT, "prd("),   KEMPTY,
+    KEMPTY, KEMPTY, KEMPTY,
+};
+
+static const kb_key_def_t s_prog_sym_keys[] = {
+    KTXT("="), KTXT("+"), KTXT("-"), KTXT("*"), KTXT("/"),
+    KTXT("\\"), KTXT("%"), KTXT("^"), KTXT("!"), KTXT("<"),
+    KTXT(">"), KTXT("<="), KTXT(">="), KTXT("<>"), KTXT("&&"),
+    KTXT("||"), KTXT("("), KTXT(")"), KTXT(","), KTXT("."),
+    KTXT("#"), KTXT("_"), K("TAB", KB_EV_TEXT, "  "), KEMPTY, KEMPTY,
+};
+
+static const kb_page_def_t s_prog_pages[] = {
+    { 6, 5, s_prog_abc_keys },
+    { 5, 5, s_prog_num_keys },
+    { 5, 5, s_prog_kw_keys },
+    { 5, 5, s_prog_fn_keys },
+    { 5, 5, s_prog_sym_keys },
+};
+
+#define KB_PROG_TABS 5
+static const int s_prog_tab_x0[KB_PROG_TABS] = { 2, 37, 72, 107, 142 };
+static const int s_prog_tab_x1[KB_PROG_TABS] = { 34, 69, 104, 139, 177 };
+static const char *const s_prog_tab_label[KB_PROG_TABS] = {
+    "ABC", "123", "KW", "FN", "SYM"
+};
+
 static int s_page = 0;
 static kb_context_t s_context = KB_CTX_GENERAL;
 
-static const kb_key_def_t s_empty_key = { "", KB_EV_NONE, NULL };
+static const kb_key_def_t s_empty_key = KEMPTY;
+
+static const kb_page_def_t *current_pages(void)
+{
+    return (s_context == KB_CTX_PROGRAM) ? s_prog_pages : s_pages;
+}
+
+static int current_page_count(void)
+{
+    return (s_context == KB_CTX_PROGRAM) ? KB_PROG_TABS
+                                         : (int)(sizeof(s_pages) /
+                                                 sizeof(s_pages[0]));
+}
+
+static int tab_count(void)
+{
+    return (s_context == KB_CTX_PROGRAM) ? KB_PROG_TABS : KB_TAB_COUNT;
+}
+
+static int page_height(void)
+{
+    return (s_context == KB_CTX_PROGRAM) ? KB_PROG_PAGE_H : KB_PAGE_H;
+}
+
+static int tab_x0(int i)
+{
+    return (s_context == KB_CTX_PROGRAM) ? s_prog_tab_x0[i] : s_tab_x0[i];
+}
+
+static int tab_x1(int i)
+{
+    return (s_context == KB_CTX_PROGRAM) ? s_prog_tab_x1[i] : s_tab_x1[i];
+}
+
+static const char *tab_label(int i)
+{
+    return (s_context == KB_CTX_PROGRAM) ? s_prog_tab_label[i]
+                                         : s_tab_label[i];
+}
 
 /* int/dif/sum/prd are FN2 indices 6..9; hide them outside the calculator. */
 static const kb_key_def_t *key_at(int idx)
 {
-    const kb_page_def_t *pg = &s_pages[s_page];
+    const kb_page_def_t *pg = &current_pages()[s_page];
 
-    if (s_page == 2 && s_context != KB_CTX_CALC &&
-        idx >= 6 && idx <= 9) {
+    if (s_context != KB_CTX_PROGRAM && s_page == 2 &&
+        s_context != KB_CTX_CALC && idx >= 6 && idx <= 9) {
         return &s_empty_key;
     }
     return &pg->keys[idx];
@@ -164,7 +291,7 @@ static const kb_key_def_t *key_at(int idx)
 /* ── Rendering helpers ──────────────────────────────────────────────────── */
 
 static void draw_key_box(uint8_t *fb, int x0, int y0, int x1, int y1,
-                         const char *label, bool pressed)
+                         const char *label, bool pressed, bool mini)
 {
     if (pressed) {
         gfx_fill_rect(fb, x0, y0, x1, y1, GFX_BLACK);
@@ -176,11 +303,18 @@ static void draw_key_box(uint8_t *fb, int x0, int y0, int x1, int y1,
     }
 
     if (label != NULL && label[0] != '\0') {
-        const int w = (int)strlen(label) * 6;
+        const int len = (int)strlen(label);
+        const int w = mini ? (len * 5 - 1) : (len * 6);
+        const int h = mini ? 6 : 8;
         const int tx = x0 + (x1 - x0 + 1 - w) / 2;
-        const int ty = y0 + (y1 - y0 + 1 - 8) / 2;
-        gfx_draw_text(fb, tx, ty, label, 1,
-                      pressed ? GFX_WHITE : GFX_BLACK);
+        const int ty = y0 + (y1 - y0 + 1 - h) / 2;
+        if (mini) {
+            gfx_draw_mini_text(fb, tx, ty, label,
+                               pressed ? GFX_WHITE : GFX_BLACK);
+        } else {
+            gfx_draw_text(fb, tx, ty, label, 1,
+                          pressed ? GFX_WHITE : GFX_BLACK);
+        }
     }
 }
 
@@ -201,14 +335,15 @@ static void draw_tabs(uint8_t *fb, int pressed_id)
     const int y0 = KB_TAB_Y;
     const int y1 = KB_TAB_Y + KB_KEY_H - 1;
 
-    for (int i = 0; i < KB_TAB_COUNT; i++) {
-        draw_key_box(fb, s_tab_x0[i], y0, s_tab_x1[i], y1, s_tab_label[i],
-                     pressed_id == KB_ID_TAB_BASE + i);
+    const bool mini = (s_context == KB_CTX_PROGRAM);
+    for (int i = 0; i < tab_count(); i++) {
+        draw_key_box(fb, tab_x0(i), y0, tab_x1(i), y1, tab_label(i),
+                     pressed_id == KB_ID_TAB_BASE + i, mini);
 
         if (i == s_page) {
             /* Selected: inner light-grey frame (3px inset). */
-            const int ix0 = s_tab_x0[i] + 3;
-            const int ix1 = s_tab_x1[i] - 3;
+            const int ix0 = tab_x0(i) + 3;
+            const int ix1 = tab_x1(i) - 3;
             const int iy0 = y0 + 3;
             const int iy1 = y1 - 3;
             gfx_fill_rect(fb, ix0, iy0, ix1, iy0, GFX_GREY_LIGHT);
@@ -227,16 +362,17 @@ static void draw_fixed(uint8_t *fb, int pressed_id)
     const int r1y1 = KB_ROW1_Y + KB_KEY_H - 1;
 
     draw_key_box(fb, KB_SPC_X0, r0y0, KB_SPC_X1, r0y1, "\x07",
-                 pressed_id == KB_ID_SPC);
+                 pressed_id == KB_ID_SPC, false);
     draw_key_box(fb, KB_SPC_X0, r1y0, KB_SPC_X1, r1y1, "\x17",
-                 pressed_id == KB_ID_BS);
+                 pressed_id == KB_ID_BS, false);
     draw_key_box(fb, KB_ENT_X0, r0y0, KB_ENT_X1, r0y1, "\x05",
-                 pressed_id == KB_ID_ESC);
+                 pressed_id == KB_ID_ESC, false);
     draw_key_box(fb, KB_ENT_X0, r1y0, KB_ENT_X1, r1y1, "\x08",
-                 pressed_id == KB_ID_ENT);
+                 pressed_id == KB_ID_ENT, false);
 
     /* Arrow cross: a frame box carrying four direction glyphs. */
-    draw_key_box(fb, KB_ARROW_X0, r0y0, KB_ARROW_X1, r1y1, NULL, false);
+    draw_key_box(fb, KB_ARROW_X0, r0y0, KB_ARROW_X1, r1y1, NULL, false,
+                 false);
     draw_arrow(fb, KB_UP_X0, KB_UP_Y0, KB_UP_X1, KB_UP_Y1, KB_GLYPH_UP,
                pressed_id == KB_ID_UP);
     draw_arrow(fb, KB_DN_X0, KB_DN_Y0, KB_DN_X1, KB_DN_Y1, KB_GLYPH_DOWN,
@@ -249,9 +385,9 @@ static void draw_fixed(uint8_t *fb, int pressed_id)
 
 static void draw_page(uint8_t *fb, int pressed_id)
 {
-    const kb_page_def_t *pg = &s_pages[s_page];
+    const kb_page_def_t *pg = &current_pages()[s_page];
     const int cw = HAL_W / pg->cols;
-    const int ch = KB_PAGE_H / pg->rows;
+    const int ch = page_height() / pg->rows;
 
     for (int r = 0; r < pg->rows; r++) {
         for (int c = 0; c < pg->cols; c++) {
@@ -272,7 +408,7 @@ static void draw_page(uint8_t *fb, int pressed_id)
             const int y1 = KB_PAGE_Y + (r + 1) * ch - 2;
 
             draw_key_box(fb, x0, y0, x1, y1, k->label,
-                         pressed_id == KB_ID_PAGE_BASE + idx);
+                         pressed_id == KB_ID_PAGE_BASE + idx, k->mini);
         }
     }
 }
@@ -294,8 +430,8 @@ void kb_set_page(int page)
     if (page < 0) {
         page = 0;
     }
-    if (page >= KB_PAGES) {
-        page = KB_PAGES - 1;
+    if (page >= current_page_count()) {
+        page = current_page_count() - 1;
     }
     s_page = page;
 }
@@ -367,8 +503,8 @@ kb_event_t kb_hit_test(int x, int y, int *pressed_id)
 
     /* TAB row: direct page selection. */
     if (y >= KB_TAB_Y && y < KB_TAB_Y + KB_KEY_H) {
-        for (int i = 0; i < KB_TAB_COUNT; i++) {
-            if (x >= s_tab_x0[i] && x <= s_tab_x1[i]) {
+        for (int i = 0; i < tab_count(); i++) {
+            if (x >= tab_x0(i) && x <= tab_x1(i)) {
                 ev.type = KB_EV_PAGE;
                 ev.page = i;
                 if (pressed_id) *pressed_id = KB_ID_TAB_BASE + i;
@@ -379,10 +515,10 @@ kb_event_t kb_hit_test(int x, int y, int *pressed_id)
     }
 
     /* Page keys. */
-    if (y >= KB_PAGE_Y) {
-        const kb_page_def_t *pg = &s_pages[s_page];
+    if (y >= KB_PAGE_Y && y < KB_PAGE_Y + page_height()) {
+        const kb_page_def_t *pg = &current_pages()[s_page];
         int c = x * pg->cols / HAL_W;
-        int r = (y - KB_PAGE_Y) * pg->rows / KB_PAGE_H;
+        int r = (y - KB_PAGE_Y) * pg->rows / page_height();
         if (c < 0) c = 0;
         if (c >= pg->cols) c = pg->cols - 1;
         if (r < 0) r = 0;

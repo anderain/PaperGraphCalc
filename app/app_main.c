@@ -42,6 +42,8 @@
 #include "g2d.h"
 #include "history.h"
 #include "implicit.h"
+#include "iz_host.h"
+#include "program.h"
 
 #include "plotter/common/utils.h"
 #include "plotter/formula-z/fz.h"
@@ -92,6 +94,8 @@ enum {
     SCR_IMPLICIT_SAMPLES,
     SCR_INFO,
     SCR_SETTINGS,
+    SCR_PROGRAM,
+    SCR_PROGRAM_FILES,
     SCR_OFF,
     SCR_QUIT = 99,
 };
@@ -705,18 +709,19 @@ static int handle_bottom_tap(int x, int y)
 /* 2 columns x 4 rows of frameless launcher cells (icon above caption).
  * 64x48 icons need 70px tall cells; the last row ends above the bottom
  * bar. */
-static const ui_rect_t s_menu_cell[7] = {
+static const ui_rect_t s_menu_cell[8] = {
     {   0,  18,  89,  87 }, {  90,  18, 179,  87 },
     {   0,  88,  89, 157 }, {  90,  88, 179, 157 },
     {   0, 158,  89, 227 }, {  90, 158, 179, 227 },
-    {   0, 228,  89, 297 },
+    {   0, 228,  89, 297 }, {  90, 228, 179, 297 },
 };
-static const char *const s_menu_label[7] = {
-    "Main", "Graph", "3D Graph", "Implicit", "Window", "Info", "Settings"
+static const char *const s_menu_label[8] = {
+    "Main", "Graph", "3D Graph", "Implicit", "Window", "Info",
+    "Program", "Settings"
 };
-static const sprite_t *const s_menu_icon[7] = {
+static const sprite_t *const s_menu_icon[8] = {
     &SPR_MENU_MAIN, &SPR_MENU_2D, &SPR_MENU_3D, &SPR_MENU_IMPLICIT,
-    &SPR_MENU_WIN, &SPR_MENU_INFO, &SPR_MENU_SETTING
+    &SPR_MENU_WIN, &SPR_MENU_INFO, &SPR_MENU_PROGRAM, &SPR_MENU_SETTING
 };
 
 static int run_menu(void)
@@ -732,7 +737,7 @@ static int run_menu(void)
 
         memset(s_fb, COL_WHITE, sizeof(s_fb));
         ui_topbar_logo(s_fb, &SPR_PGC_LOG_SMALL);
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < 8; i++) {
             ui_icon_cell(s_fb, s_menu_cell[i], s_menu_icon[i],
                          s_menu_label[i]);
         }
@@ -748,7 +753,7 @@ static int run_menu(void)
                     return SCR_OFF;
                 }
             } else {
-                for (int i = 0; i < 7; i++) {
+                for (int i = 0; i < 8; i++) {
                     if (ui_hit(s_menu_cell[i], tx, ty)) {
                         switch (i) {
                         case 0:  return SCR_MAIN;
@@ -757,6 +762,7 @@ static int run_menu(void)
                         case 3:  return SCR_IMPLICIT;
                         case 4:  return SCR_WINDOW;
                         case 5:  return SCR_INFO;
+                        case 6:  return SCR_PROGRAM;
                         default: return SCR_SETTINGS;
                         }
                     }
@@ -2075,6 +2081,757 @@ static int run_implicit(void)
     }
 }
 
+/* ── Screen: Program (Interpreter-Z editor / runner / files) ──────────── */
+
+#define PGM_EDIT_Y      36
+#define PGM_EDIT_ROW_H  8
+#define PGM_MSG_Y1      125
+#define PGM_MSG_Y2      131
+#define PGM_OVERLAY_Y   137
+#define PGM_CANVAS_X    10
+#define PGM_CANVAS_Y    141
+#define PGM_CANVAS_W    160
+#define PGM_CANVAS_H    160
+
+/* Visual buttons are 14 px high with 3 px gaps above/below; touch targets
+ * keep a little padding for easier taps. */
+static const ui_rect_t s_pgm_open = {   2, 19,  59, 32 };
+static const ui_rect_t s_pgm_save = {  61, 19, 118, 32 };
+static const ui_rect_t s_pgm_run  = { 120, 19, 177, 32 };
+static const ui_rect_t s_pgm_open_hit = {   2, 17,  59, 34 };
+static const ui_rect_t s_pgm_save_hit = {  61, 17, 118, 34 };
+static const ui_rect_t s_pgm_run_hit  = { 120, 17, 177, 34 };
+
+static const ui_rect_t s_pf_row_del  = { 152, 0, 177, 20 };
+static const ui_rect_t s_pf_up        = { 132, 287, 153, 299 };
+static const ui_rect_t s_pf_down      = { 156, 287, 177, 299 };
+#define PF_TOP          20
+#define PF_ROW_H        22
+#define PF_VISIBLE      12
+
+static bool s_pf_save_mode;
+static char s_pf_names[PROGRAM_FILE_MAX][HAL_STORAGE_NAME_MAX];
+static int  s_pf_count;
+static int  s_pf_top;
+static hal_storage_result_t s_pf_list_res = HAL_STORAGE_OK;
+
+static bool s_pgm_stop_armed;
+
+static int pgm_line_count(void)
+{
+    const char *src = program_source();
+    const int len = program_length();
+    int n = 1;
+    for (int i = 0; i < len; i++) {
+        if (src[i] == '\n') {
+            n++;
+        }
+    }
+    return n;
+}
+
+static int pgm_line_start(int line)
+{
+    const char *src = program_source();
+    const int len = program_length();
+    int pos = 0;
+    while (line > 0 && pos < len) {
+        if (src[pos] == '\n') {
+            line--;
+        }
+        pos++;
+    }
+    return pos;
+}
+
+static int pgm_cursor_line(void)
+{
+    const char *src = program_source();
+    int line = 0;
+    for (int i = 0; i < program_cursor(); i++) {
+        if (src[i] == '\n') {
+            line++;
+        }
+    }
+    return line;
+}
+
+static int pgm_cursor_col(void)
+{
+    return program_cursor() - pgm_line_start(pgm_cursor_line());
+}
+
+static void pgm_mini_trunc(int x, int y, const char *text, int color,
+                           int maxchars)
+{
+    char buf[40];
+    int n = (int)strlen(text);
+    if (n > maxchars) {
+        n = maxchars;
+    }
+    if (n > (int)sizeof(buf) - 1) {
+        n = (int)sizeof(buf) - 1;
+    }
+    memcpy(buf, text, (size_t)n);
+    buf[n] = '\0';
+    gfx_draw_mini_text(s_fb, x, y, buf, color);
+}
+
+static void pgm_draw_message(void)
+{
+    const char *msg = program_message();
+
+    if (msg[0] == '\0') {
+        char line[64];
+        const char *name = program_file_name();
+        snprintf(line, sizeof(line), "File: %s%s",
+                 (name[0] != '\0') ? name : "untitled.iz",
+                 program_modified() ? " *" : "");
+        pgm_mini_trunc(3, PGM_MSG_Y1, line, GFX_GREY_DARK, 35);
+        snprintf(line, sizeof(line), "Ln %d Col %d",
+                 pgm_cursor_line() + 1, pgm_cursor_col() + 1);
+        pgm_mini_trunc(3, PGM_MSG_Y2, line, GFX_GREY_DARK, 35);
+        return;
+    }
+
+    const int color = program_message_error() ? GFX_BLACK : GFX_GREY_DARK;
+    char line[40];
+    const int n = (int)strlen(msg);
+    const int n1 = (n > 35) ? 35 : n;
+    memcpy(line, msg, (size_t)n1);
+    line[n1] = '\0';
+    pgm_mini_trunc(3, PGM_MSG_Y1, line, color, 35);
+
+    if (n > 35) {
+        int n2 = n - 35;
+        if (n2 > 35) {
+            n2 = 35;
+        }
+        memcpy(line, msg + 35, (size_t)n2);
+        line[n2] = '\0';
+        if (n > 70 && n2 >= 3) {
+            memcpy(line + n2 - 3, "...", 3);
+        }
+        pgm_mini_trunc(3, PGM_MSG_Y2, line, color, 35);
+    }
+}
+
+static void pgm_draw_editor(void)
+{
+    const char *src = program_source();
+    const int len = program_length();
+    const int scroll_line = program_scroll_line();
+    const int scroll_col = program_scroll_col();
+    const int cur_line = pgm_cursor_line();
+    const int cur_col = pgm_cursor_col();
+    const int count = pgm_line_count();
+
+    for (int row = 0; row < PROGRAM_ROWS; row++) {
+        const int line = scroll_line + row;
+        const int y = PGM_EDIT_Y + row * PGM_EDIT_ROW_H;
+        if (line >= count) {
+            break;
+        }
+        int number = line + 1;
+        if (number > 999) {
+            number = 999;
+        }
+        char num[4];
+        num[0] = (number >= 100) ? (char)('0' + (number / 100) % 10) : ' ';
+        num[1] = (number >= 10) ? (char)('0' + (number / 10) % 10) : ' ';
+        num[2] = (char)('0' + number % 10);
+        num[3] = '\0';
+        gfx_draw_text(s_fb, 1, y, num, 1, GFX_GREY_DARK);
+
+        const int start = pgm_line_start(line);
+        int pos = start;
+        int col = 0;
+        while (pos < len && src[pos] != '\n') {
+            if (col >= scroll_col && col < scroll_col + PROGRAM_COLS) {
+                const int x = 22 + (col - scroll_col) * 6;
+                gfx_draw_char(s_fb, x, y, (unsigned char)src[pos], 1,
+                              GFX_BLACK);
+            }
+            pos++;
+            col++;
+        }
+
+        if (line == cur_line && cur_col >= scroll_col &&
+            cur_col < scroll_col + PROGRAM_COLS) {
+            const int x = 22 + (cur_col - scroll_col) * 6;
+            const int at = start + cur_col;
+            gfx_fill_rect(s_fb, x, y, x + 5, y + 7, GFX_BLACK);
+            if (at < len && src[at] != '\n') {
+                gfx_draw_char(s_fb, x, y, (unsigned char)src[at], 1,
+                              GFX_WHITE);
+            }
+        }
+    }
+}
+
+static void pgm_draw_overlay(void)
+{
+    gfx_fill_rect(s_fb, 0, PGM_OVERLAY_Y, HAL_W - 1, UI_BOTTOM_Y - 1,
+                  GFX_WHITE);
+
+    gfx_fill_rect(s_fb, PGM_CANVAS_X - 1, PGM_CANVAS_Y - 1,
+                  PGM_CANVAS_X + PGM_CANVAS_W, PGM_CANVAS_Y - 1,
+                  GFX_GREY_DARK);
+    gfx_fill_rect(s_fb, PGM_CANVAS_X - 1, PGM_CANVAS_Y + PGM_CANVAS_H,
+                  PGM_CANVAS_X + PGM_CANVAS_W, PGM_CANVAS_Y + PGM_CANVAS_H,
+                  GFX_GREY_DARK);
+    gfx_fill_rect(s_fb, PGM_CANVAS_X - 1, PGM_CANVAS_Y,
+                  PGM_CANVAS_X - 1, PGM_CANVAS_Y + PGM_CANVAS_H - 1,
+                  GFX_GREY_DARK);
+    gfx_fill_rect(s_fb, PGM_CANVAS_X + PGM_CANVAS_W, PGM_CANVAS_Y,
+                  PGM_CANVAS_X + PGM_CANVAS_W,
+                  PGM_CANVAS_Y + PGM_CANVAS_H - 1, GFX_GREY_DARK);
+
+    const unsigned char *bits = iz_host_canvas_bits();
+    const int pitch = iz_host_canvas_pitch();
+    const int w = iz_host_canvas_width();
+    const int h = iz_host_canvas_height();
+    for (int y = 0; y < h && y < PGM_CANVAS_H; y++) {
+        const unsigned char *row = bits + (size_t)y * (size_t)pitch;
+        for (int bx = 0; bx < pitch; bx++) {
+            const unsigned char byte = row[bx];
+            if (byte == 0) {
+                continue;
+            }
+            for (int bit = 0; bit < 8; bit++) {
+                const int x = bx * 8 + bit;
+                if (x >= w || x >= PGM_CANVAS_W) {
+                    break;
+                }
+                if ((byte & (0x80u >> bit)) != 0) {
+                    gfx_put_pixel(s_fb, PGM_CANVAS_X + x,
+                                  PGM_CANVAS_Y + y, GFX_BLACK);
+                }
+            }
+        }
+    }
+}
+
+static void draw_program(void)
+{
+    memset(s_fb, COL_WHITE, sizeof(s_fb));
+    ui_topbar(s_fb, "Program");
+
+    const bool running = (program_run_state() == PROGRAM_RUN_RUNNING);
+    ui_box_button(s_fb, s_pgm_open, "Open", false);
+    ui_box_button(s_fb, s_pgm_save, "Save", false);
+    ui_box_button(s_fb, s_pgm_run, running ? "Stop" : "Run", running);
+
+    pgm_draw_editor();
+    gfx_fill_rect(s_fb, 20, PGM_EDIT_Y, 20,
+                  PGM_EDIT_Y + PROGRAM_ROWS * PGM_EDIT_ROW_H - 1,
+                  GFX_GREY_LIGHT);
+    pgm_draw_message();
+
+    if (program_overlay_visible()) {
+        pgm_draw_overlay();
+    } else {
+        kb_set_context(KB_CTX_PROGRAM);
+        kb_draw(s_fb, -1);
+    }
+
+    ui_bottom_menu(s_fb, s_batt_mv, true);
+}
+
+static bool program_host_stop(void *user)
+{
+    (void)user;
+    int x = 0, y = 0;
+    if (hal_quit()) {
+        return true;
+    }
+    const bool touched = hal_touch_read(&x, &y);
+    if (!touched) {
+        s_pgm_stop_armed = true;
+        return false;
+    }
+    if (!s_pgm_stop_armed) {
+        return false;
+    }
+    if (ui_hit(s_pgm_run_hit, x, y)) {
+        s_pgm_stop_armed = false;
+        return true;
+    }
+    return false;
+}
+
+static void program_host_present(void *user)
+{
+    (void)user;
+    draw_program();
+    hal_present(s_fb);
+}
+
+static bool pgm_power_allowed(void)
+{
+    if (!program_modified()) {
+        return true;
+    }
+    const int r = ui_confirm_dialog("Power Off", "Discard unsaved program?");
+    return r == UI_CONFIRM_YES || r == UI_CONFIRM_POWER;
+}
+
+static int pgm_leave_editor(void)
+{
+    if (program_overlay_visible()) {
+        if (program_run_state() != PROGRAM_RUN_RUNNING) {
+            program_overlay_close();
+        }
+        return -1;
+    }
+    if (program_modified()) {
+        const int r = ui_confirm_dialog("Unsaved", "Discard changes?");
+        if (r == UI_CONFIRM_POWER) {
+            return SCR_OFF;
+        }
+        if (r != UI_CONFIRM_YES) {
+            return -1;
+        }
+    }
+    return SCR_MENU;
+}
+
+static void pgm_handle_kb(const kb_event_t *ev)
+{
+    switch (ev->type) {
+    case KB_EV_TEXT:
+        (void)program_insert_text(ev->text);
+        break;
+    case KB_EV_ENTER:
+        (void)program_newline();
+        break;
+    case KB_EV_BACKSPACE:
+        program_backspace();
+        break;
+    case KB_EV_UP:
+        program_move_up();
+        break;
+    case KB_EV_DOWN:
+        program_move_down();
+        break;
+    case KB_EV_LEFT:
+        program_move_left();
+        break;
+    case KB_EV_RIGHT:
+        program_move_right();
+        break;
+    case KB_EV_PAGE:
+        kb_set_page(ev->page);
+        break;
+    default:
+        break;
+    }
+}
+
+static void pgm_start_run(void)
+{
+    if (!program_prepare_run()) {
+        return;
+    }
+    s_pgm_stop_armed = false;
+    draw_program();
+    hal_present(s_fb);
+    program_run_execute();
+}
+
+static int run_program(void)
+{
+    for (;;) {
+        if (hal_quit()) {
+            return SCR_QUIT;
+        }
+        int tx = 0, ty = 0;
+        bool rising = false;
+        const bool touched = ui_touch_poll(&tx, &ty, &rising);
+        (void)touched;
+
+        draw_program();
+        hal_present(s_fb);
+
+        if (!rising) {
+            continue;
+        }
+        if (ui_topbar_power_hit(tx, ty)) {
+            if (pgm_power_allowed()) {
+                return SCR_OFF;
+            }
+            continue;
+        }
+        if (ty >= UI_BOTTOM_Y) {
+            if (ui_bottom_hit(tx, ty) == UI_BOTTOM_BACK) {
+                const int r = pgm_leave_editor();
+                if (r >= 0) {
+                    return r;
+                }
+            } else {
+                (void)handle_bottom_tap(tx, ty);
+            }
+            continue;
+        }
+
+        if (program_overlay_visible()) {
+            if (ty >= PGM_OVERLAY_Y &&
+                program_run_state() != PROGRAM_RUN_RUNNING) {
+                program_overlay_close();
+                continue;
+            }
+            if (ui_hit(s_pgm_run_hit, tx, ty)) {
+                if (program_run_state() != PROGRAM_RUN_RUNNING) {
+                    pgm_start_run();
+                }
+            }
+            continue;
+        }
+
+        if (ui_hit(s_pgm_open_hit, tx, ty)) {
+            s_pf_save_mode = false;
+            return SCR_PROGRAM_FILES;
+        }
+        if (ui_hit(s_pgm_save_hit, tx, ty)) {
+            s_pf_save_mode = true;
+            return SCR_PROGRAM_FILES;
+        }
+        if (ui_hit(s_pgm_run_hit, tx, ty)) {
+            pgm_start_run();
+            continue;
+        }
+        if (ty >= PGM_EDIT_Y &&
+            ty < PGM_EDIT_Y + PROGRAM_ROWS * PGM_EDIT_ROW_H &&
+            tx >= 22 && tx <= 177) {
+            const int row = (ty - PGM_EDIT_Y) / PGM_EDIT_ROW_H;
+            int col = (tx - 22) / 6;
+            if (col < 0) col = 0;
+            if (col >= PROGRAM_COLS) col = PROGRAM_COLS - 1;
+            program_tap_editor(row, col);
+            continue;
+        }
+        if (ty >= 137) {
+            int pressed = KB_ID_NONE;
+            kb_set_context(KB_CTX_PROGRAM);
+            const kb_event_t ev = kb_hit_test(tx, ty, &pressed);
+            if (ev.type != KB_EV_NONE) {
+                if (ev.type == KB_EV_CANCEL) {
+                    const int r = pgm_leave_editor();
+                    if (r >= 0) {
+                        return r;
+                    }
+                } else {
+                    pgm_handle_kb(&ev);
+                }
+            }
+        }
+    }
+}
+
+/* ── Program file explorer ───────────────────────────────────────────── */
+
+static bool pf_has_iz_ext(const char *name)
+{
+    const size_t n = strlen(name);
+    if (n < 3) {
+        return false;
+    }
+    const char *p = name + n - 3;
+    return p[0] == '.' &&
+           (p[1] == 'i' || p[1] == 'I') &&
+           (p[2] == 'z' || p[2] == 'Z');
+}
+
+static bool pf_normalize_name(const char *in, char *out, size_t cap)
+{
+    if (in == NULL || out == NULL || cap == 0) {
+        return false;
+    }
+    const char *slash = strrchr(in, '/');
+    const char *bslash = strrchr(in, '\\');
+    if (bslash != NULL && (slash == NULL || bslash > slash)) {
+        slash = bslash;
+    }
+    const char *leaf = (slash != NULL) ? slash + 1 : in;
+    if (leaf[0] == '\0' || strcmp(leaf, ".") == 0 ||
+        strcmp(leaf, "..") == 0) {
+        return false;
+    }
+    size_t n = strlen(leaf);
+    if (n >= cap) {
+        return false;
+    }
+    memcpy(out, leaf, n + 1);
+    if (!pf_has_iz_ext(out)) {
+        if (n + 4 > cap) {
+            return false;
+        }
+        memcpy(out + n, ".iz", 4);
+    }
+    return true;
+}
+
+static void pf_refresh(void)
+{
+    int count = 0;
+    s_pf_list_res = program_list_files(s_pf_names, PROGRAM_FILE_MAX, &count);
+    s_pf_count = (s_pf_list_res == HAL_STORAGE_OK) ? count : 0;
+    if (s_pf_list_res == HAL_STORAGE_NO_MEDIA) {
+        program_set_message("No SD card", true);
+    } else if (s_pf_list_res != HAL_STORAGE_OK) {
+        program_set_message("SD read error", true);
+    }
+    const int total = s_pf_count + ((s_pf_save_mode &&
+                                     s_pf_list_res == HAL_STORAGE_OK) ? 1 : 0);
+    if (s_pf_top >= total && total > 0) {
+        s_pf_top = total - 1;
+    }
+    if (s_pf_top < 0) {
+        s_pf_top = 0;
+    }
+}
+
+static int pf_item_count(void)
+{
+    return s_pf_count + ((s_pf_save_mode &&
+                          s_pf_list_res == HAL_STORAGE_OK) ? 1 : 0);
+}
+
+static void pf_draw_name(int x, int y, const char *name)
+{
+    char buf[32];
+    size_t n = strlen(name);
+    if (n > 22) {
+        memcpy(buf, name, 20);
+        buf[20] = '.';
+        buf[21] = '.';
+        buf[22] = '\0';
+    } else {
+        if (n > sizeof(buf) - 1) {
+            n = sizeof(buf) - 1;
+        }
+        memcpy(buf, name, n);
+        buf[n] = '\0';
+    }
+    gfx_draw_text(s_fb, x, y, buf, 1, GFX_BLACK);
+}
+
+static void draw_program_files(void)
+{
+    memset(s_fb, COL_WHITE, sizeof(s_fb));
+    ui_topbar(s_fb, s_pf_save_mode ? "Save Program" : "Open Program");
+
+    const int total = pf_item_count();
+    const bool has_scroll = (total > PF_VISIBLE);
+
+    for (int r = 0; r < PF_VISIBLE; r++) {
+        const int idx = s_pf_top + r;
+        if (idx >= total) {
+            break;
+        }
+        const int y = PF_TOP + r * PF_ROW_H;
+        if (s_pf_save_mode && idx == 0) {
+            gfx_draw_text(s_fb, 4, y + 6, "+ New file...", 1, GFX_BLACK);
+        } else {
+            const int fi = idx - ((s_pf_save_mode &&
+                                   s_pf_list_res == HAL_STORAGE_OK) ? 1 : 0);
+            if (fi >= 0 && fi < s_pf_count) {
+                pf_draw_name(4, y + 6, s_pf_names[fi]);
+                gfx_draw_mini_text(s_fb, 158, y + 7, "Del", GFX_GREY_DARK);
+            }
+        }
+        gfx_fill_rect(s_fb, 2, y + 21, 177, y + 21, GFX_GREY_LIGHT);
+    }
+
+    if (total == 0) {
+        if (s_pf_list_res == HAL_STORAGE_OK) {
+            const char *empty = s_pf_save_mode
+                ? "No .iz files - edit, then Save"
+                : "No .iz files on SD card";
+            pgm_mini_trunc(4, 60, empty, GFX_GREY_DARK, 35);
+        }
+    }
+
+    const char *msg = program_message();
+    if (msg[0] != '\0') {
+        const int maxc = has_scroll ? 25 : 35;
+        pgm_mini_trunc(3, 288, msg, program_message_error() ? GFX_BLACK
+                                                             : GFX_GREY_DARK,
+                       maxc);
+    } else {
+        const char *hint = s_pf_save_mode
+            ? "Tap a file to overwrite it"
+            : "Tap a file to open it";
+        pgm_mini_trunc(3, 288, hint, GFX_GREY_DARK,
+                       has_scroll ? 25 : 35);
+    }
+
+    if (has_scroll) {
+        ui_box_button(s_fb, s_pf_up, "^", false);
+        ui_box_button(s_fb, s_pf_down, "v", false);
+    }
+
+    ui_bottom_menu(s_fb, s_batt_mv, true);
+}
+
+static int pf_do_delete(int fi)
+{
+    if (fi < 0 || fi >= s_pf_count) {
+        return 0;
+    }
+    const int r = ui_confirm_dialog("Delete File", "Delete this file?");
+    if (r == UI_CONFIRM_POWER) {
+        return SCR_OFF;
+    }
+    if (r == UI_CONFIRM_YES) {
+        (void)program_delete_file(s_pf_names[fi]);
+        pf_refresh();
+    }
+    return 0;
+}
+
+static int pf_do_new_file(void)
+{
+    char name[PROGRAM_NAME_MAX] = "program.iz";
+    const int r = ui_input_dialog("Save As", name, sizeof(name), false,
+                                  UI_DLG_GENERAL);
+    if (r == UI_DLG_POWER) {
+        return SCR_OFF;
+    }
+    if (r != UI_DLG_OK) {
+        return 0;
+    }
+
+    char norm[PROGRAM_NAME_MAX];
+    if (!pf_normalize_name(name, norm, sizeof(norm))) {
+        program_set_message("Invalid file name", true);
+        return 0;
+    }
+    if (program_file_exists(norm)) {
+        const int ov = ui_confirm_dialog("Overwrite", "Replace existing file?");
+        if (ov == UI_CONFIRM_POWER) {
+            return SCR_OFF;
+        }
+        if (ov != UI_CONFIRM_YES) {
+            return 0;
+        }
+    }
+    if (program_save_file(norm)) {
+        return SCR_PROGRAM;
+    }
+    return 0;
+}
+
+static int pf_do_row(int idx)
+{
+    const int total = pf_item_count();
+    if (idx < 0 || idx >= total) {
+        return 0;
+    }
+    if (s_pf_save_mode && s_pf_list_res == HAL_STORAGE_OK && idx == 0) {
+        return pf_do_new_file();
+    }
+    const int fi = idx - ((s_pf_save_mode &&
+                           s_pf_list_res == HAL_STORAGE_OK) ? 1 : 0);
+    if (fi < 0 || fi >= s_pf_count) {
+        return 0;
+    }
+
+    if (!s_pf_save_mode) {
+        if (program_modified()) {
+            const int r = ui_confirm_dialog("Unsaved", "Discard changes?");
+            if (r == UI_CONFIRM_POWER) {
+                return SCR_OFF;
+            }
+            if (r != UI_CONFIRM_YES) {
+                return 0;
+            }
+        }
+        if (program_open_file(s_pf_names[fi])) {
+            return SCR_PROGRAM;
+        }
+        return 0;
+    }
+
+    const int ov = ui_confirm_dialog("Overwrite", "Replace existing file?");
+    if (ov == UI_CONFIRM_POWER) {
+        return SCR_OFF;
+    }
+    if (ov != UI_CONFIRM_YES) {
+        return 0;
+    }
+    if (program_save_file(s_pf_names[fi])) {
+        return SCR_PROGRAM;
+    }
+    return 0;
+}
+
+static int run_program_files(void)
+{
+    s_pf_top = 0;
+    program_clear_message();
+    pf_refresh();
+
+    for (;;) {
+        if (hal_quit()) {
+            return SCR_QUIT;
+        }
+        int tx = 0, ty = 0;
+        bool rising = false;
+        (void)ui_touch_poll(&tx, &ty, &rising);
+
+        draw_program_files();
+        hal_present(s_fb);
+
+        if (!rising) {
+            continue;
+        }
+        if (ui_topbar_power_hit(tx, ty)) {
+            if (pgm_power_allowed()) {
+                return SCR_OFF;
+            }
+            continue;
+        }
+        if (ty >= UI_BOTTOM_Y) {
+            if (ui_bottom_hit(tx, ty) == UI_BOTTOM_BACK) {
+                return SCR_PROGRAM;
+            }
+            (void)handle_bottom_tap(tx, ty);
+            continue;
+        }
+
+        const int total = pf_item_count();
+        const bool has_scroll = (total > PF_VISIBLE);
+        if (has_scroll && ui_hit(s_pf_up, tx, ty)) {
+            if (s_pf_top > 0) s_pf_top--;
+            continue;
+        }
+        if (has_scroll && ui_hit(s_pf_down, tx, ty)) {
+            if (s_pf_top + PF_VISIBLE < total) s_pf_top++;
+            continue;
+        }
+
+        if (ty >= PF_TOP && ty < PF_TOP + PF_VISIBLE * PF_ROW_H) {
+            const int r = (ty - PF_TOP) / PF_ROW_H;
+            const int idx = s_pf_top + r;
+            if (idx >= total) {
+                continue;
+            }
+            const bool is_new = (s_pf_save_mode &&
+                                 s_pf_list_res == HAL_STORAGE_OK && idx == 0);
+            if (!is_new && tx >= s_pf_row_del.x0) {
+                const int fi = idx - ((s_pf_save_mode &&
+                                       s_pf_list_res == HAL_STORAGE_OK) ? 1 : 0);
+                const int rr = pf_do_delete(fi);
+                if (rr == SCR_OFF) return SCR_OFF;
+            } else {
+                const int rr = pf_do_row(idx);
+                if (rr != 0) return rr;
+            }
+        }
+    }
+}
+
 /* ── Screen: Settings ───────────────────────────────────────────────────── */
 
 static const ui_rect_t s_set_btn[3] = {
@@ -2418,6 +3175,7 @@ void app_run(void)
     s_batt_mv = hal_battery_mv();
     g2d_init();
     implicit_init();
+    program_init();
 
     /* Restore the saved calculator / graph / window state.  A missing or
      * corrupt file simply leaves the defaults in place. */
@@ -2501,8 +3259,23 @@ void app_run(void)
             (void)ui_input_dialog("Edit z(x,y)=", edited, sizeof(edited), true,
                                   UI_DLG_GENERAL);
             screen = SCR_QUIT;
+        } else if (strcmp(boot, "program") == 0) {
+            screen = SCR_PROGRAM;
+        } else if (strcmp(boot, "programfiles") == 0) {
+            s_pf_save_mode = false;
+            screen = SCR_PROGRAM_FILES;
+        } else if (strcmp(boot, "programsave") == 0) {
+            s_pf_save_mode = true;
+            screen = SCR_PROGRAM_FILES;
+        } else if (strcmp(boot, "programrun") == 0) {
+            if (program_prepare_run()) {
+                program_run_execute();
+            }
+            screen = SCR_PROGRAM;
         }
     }
+
+    iz_host_set_ui(program_host_stop, program_host_present, NULL);
 
     while (screen != SCR_QUIT) {
         switch (screen) {
@@ -2518,6 +3291,8 @@ void app_run(void)
         case SCR_IMPLICIT_SAMPLES: screen = run_implicit_samples(); break;
         case SCR_INFO:       screen = run_info(); break;
         case SCR_SETTINGS:   screen = run_settings(); break;
+        case SCR_PROGRAM:    screen = run_program(); break;
+        case SCR_PROGRAM_FILES: screen = run_program_files(); break;
         case SCR_OFF:     run_off();              return;
         default:          screen = SCR_QUIT;      break;
         }

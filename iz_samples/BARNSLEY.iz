@@ -1,0 +1,29 @@
+# BARNSLEY FERN (deterministic LCG: no rand() in iz)
+clr
+dim i = 0, r = 0, x = 0, y = 0
+dim nx = 0, ny = 0, px = 0, py = 0
+dim seed = 12345
+for i = 0 to 3500
+  seed = (seed * 75 + 74) % 65537
+  r = seed / 65537
+  if r < 0.01
+    nx = 0
+    ny = 0.16 * y
+  elseif r < 0.86
+    nx = 0.85 * x + 0.04 * y
+    ny = -0.04 * x + 0.85 * y + 1.6
+  elseif r < 0.93
+    nx = 0.2 * x - 0.26 * y
+    ny = 0.23 * x + 0.22 * y + 1.6
+  else
+    nx = -0.15 * x + 0.28 * y
+    ny = 0.26 * x + 0.24 * y + 0.44
+  endif
+  x = nx
+  y = ny
+  px = 80 + x * 14.4
+  py = 152 - y * 14.4
+  if px >= 0 && px < 160 && py >= 0 && py < 160
+    point px, py, 1
+  endif
+next i

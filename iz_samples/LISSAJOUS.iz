@@ -1,0 +1,17 @@
+# LISSAJOUS CURVE
+clr
+dim cx = 80, cy = 80, rx = 67.2, ry = 67.2
+dim a = 3, b = 4, delta = 0.785
+dim t = 0, dt = 0.03, twopi = 6.28318
+dim x = 0, y = 0, ox = 0, oy = 0, first = 1
+for t = 0 to twopi step dt
+  x = cx + rx * sin(a * t + delta)
+  y = cy + ry * sin(b * t)
+  if first = 0
+    line ox, oy, x, y, 1
+  else
+    first = 0
+  endif
+  ox = x
+  oy = y
+next t

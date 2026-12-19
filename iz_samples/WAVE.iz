@@ -1,0 +1,15 @@
+# WAVE INTERFERENCE
+clr
+dim x = 0, y = 0
+dim d1 = 0, d2 = 0, v = 0
+dim x1 = 48, y1 = 80, x2 = 112, y2 = 80
+for y = 0 to 159
+  for x = 0 to 159
+    d1 = sqr((x - x1) ^ 2 + (y - y1) ^ 2)
+    d2 = sqr((x - x2) ^ 2 + (y - y2) ^ 2)
+    v = sin(d1 * 0.25) + sin(d2 * 0.25)
+    if v > 0
+      point x, y, 1
+    endif
+  next x
+next y

@@ -11,6 +11,11 @@ set(PLOTTER_SRCS
     "${APP_DIR}/plotter/evaluator-z/emitter.c"
     "${APP_DIR}/plotter/evaluator-z/eval.c"
     "${APP_DIR}/plotter/evaluator-z/interval.c"
+    "${APP_DIR}/plotter/interpreter-z/iz-parser.c"
+    "${APP_DIR}/plotter/interpreter-z/iz-compiler.c"
+    "${APP_DIR}/plotter/interpreter-z/iz-binary.c"
+    "${APP_DIR}/plotter/interpreter-z/iz-vm.c"
+    "${APP_DIR}/plotter/interpreter-z/iz-canvas.c"
     "${APP_DIR}/plotter/renderer-z/render.c"
     "${APP_DIR}/plotter/renderer-z/transform.c")
 
@@ -25,6 +30,8 @@ idf_component_register(
          "${APP_DIR}/g2d.c"
          "${APP_DIR}/history.c"
          "${APP_DIR}/implicit.c"
+         "${APP_DIR}/iz_host.c"
+         "${APP_DIR}/program.c"
          "${APP_DIR}/app_main.c"
          ${PLOTTER_SRCS}
     INCLUDE_DIRS "." "msg" "${APP_DIR}"

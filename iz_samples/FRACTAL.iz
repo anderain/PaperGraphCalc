@@ -1,0 +1,15 @@
+# FRACTAL TREE
+sub branch(x, y, l, a, d)
+  if d <= 0
+    return
+  endif
+  dim nx = x + l * sin(a)
+  dim ny = y - l * cos(a)
+  line x, y, nx, ny, 1
+  dim spr = 0.44, scl = 0.72
+  gosub branch(nx, ny, l * scl, a - spr, d - 1)
+  gosub branch(nx, ny, l * scl, a + spr, d - 1)
+endsub
+
+clr
+gosub branch(80, 152, 38.4, 0, 8)
